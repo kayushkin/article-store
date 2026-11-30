@@ -59,6 +59,7 @@ type SuggestionFilter struct {
 	Status   string
 	SourceID string
 	Limit    int
+	Offset   int
 }
 
 func formatSuggestionID(seq int64) string { return fmt.Sprintf("suggestion_%06d", seq) }
@@ -171,33 +172,46 @@ func (s *Store) GetSuggestion(id string) (Suggestion, error) {
 	return suggestion, err
 }
 
-// ListSuggestions lists suggestions newest first.
-func (s *Store) ListSuggestions(filter SuggestionFilter) ([]Suggestion, error) {
+// where is the WHERE clause that selects the filter's suggestions, and its
+// arguments. Paging is not part of it.
+func (filter SuggestionFilter) where() (string, []any, error) {
 	clauses := []string{}
 	arguments := []any{}
 	if filter.Status != "" {
 		if !contains(SuggestionStatuses, filter.Status) {
-			return nil, fmt.Errorf("%w: status %q is not one of %v", ErrInvalidArticle, filter.Status, SuggestionStatuses)
+			return "", nil, fmt.Errorf("%w: status %q is not one of %v", ErrInvalidArticle, filter.Status, SuggestionStatuses)
 		}
 		clauses = append(clauses, `status = ?`)
 		arguments = append(arguments, filter.Status)
 	}
 	if filter.SourceID != "" {
 		if err := checkRadarSourceID(filter.SourceID); err != nil {
-			return nil, err
+			return "", nil, err
 		}
 		clauses = append(clauses, `source_id = ?`)
 		arguments = append(arguments, filter.SourceID)
 	}
-	limit := filter.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	if len(clauses) == 0 {
+		return "", arguments, nil
 	}
-	where := ""
-	if len(clauses) > 0 {
-		where = ` WHERE ` + strings.Join(clauses, ` AND `)
+	return ` WHERE ` + strings.Join(clauses, ` AND `), arguments, nil
+}
+
+// ListSuggestions lists suggestions newest first.
+func (s *Store) ListSuggestions(filter SuggestionFilter) ([]Suggestion, error) {
+	where, arguments, err := filter.where()
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT `+suggestionColumns+` FROM suggestions`+where+` ORDER BY seq DESC LIMIT ?`, append(arguments, limit)...)
+	limit, err := pageLimit(filter.Limit)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkOffset(filter.Offset); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT `+suggestionColumns+` FROM suggestions`+where+` ORDER BY seq DESC LIMIT ? OFFSET ?`,
+		append(arguments, limit, filter.Offset)...)
 	if err != nil {
 		return nil, err
 	}
@@ -211,6 +225,20 @@ func (s *Store) ListSuggestions(filter SuggestionFilter) ([]Suggestion, error) {
 		suggestions = append(suggestions, suggestion)
 	}
 	return suggestions, rows.Err()
+}
+
+// CountSuggestions counts what ListSuggestions would list, ignoring limit and
+// offset.
+func (s *Store) CountSuggestions(filter SuggestionFilter) (int, error) {
+	where, arguments, err := filter.where()
+	if err != nil {
+		return 0, err
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM suggestions`+where, arguments...).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // AcceptSuggestion saves the suggested article through the ordinary save path,

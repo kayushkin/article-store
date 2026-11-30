@@ -392,16 +392,26 @@ func (h *handler) markRadarSourceRan(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) listSuggestions(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	limit, err := optionalInt(query.Get("limit"))
-	if err != nil {
+	filter := SuggestionFilter{Status: query.Get("status"), SourceID: query.Get("source_id")}
+	var err error
+	if filter.Limit, err = optionalInt(query.Get("limit")); err != nil {
 		writeErr(w, http.StatusBadRequest, "limit: "+err.Error())
 		return
 	}
-	suggestions, err := h.s.ListSuggestions(SuggestionFilter{Status: query.Get("status"), SourceID: query.Get("source_id"), Limit: limit})
+	if filter.Offset, err = optionalInt(query.Get("offset")); err != nil {
+		writeErr(w, http.StatusBadRequest, "offset: "+err.Error())
+		return
+	}
+	suggestions, err := h.s.ListSuggestions(filter)
 	if respondStoreError(w, err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"suggestions": suggestions})
+	// total ignores limit and offset, so a pager knows how far it can page.
+	total, err := h.s.CountSuggestions(filter)
+	if respondStoreError(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"suggestions": suggestions, "total": total})
 }
 
 // addSuggestion answers 201 with the new suggestion, 200 with the one already

@@ -334,11 +334,11 @@ func TestSuggestionsAreMadeOnceAcceptedIntoArticlesAndDismissedForGood(t *testin
 	}
 
 	_, _, raw = do(t, server, "GET", "/suggestions?status=proposed", "")
-	if proposed := decode[map[string][]Suggestion](t, raw)["suggestions"]; len(proposed) != 0 {
+	if proposed := decode[suggestionPage](t, raw).Suggestions; len(proposed) != 0 {
 		t.Fatalf("proposed after deciding both: %+v", proposed)
 	}
 	_, _, raw = do(t, server, "GET", "/suggestions?source_id="+source.ID, "")
-	if bySource := decode[map[string][]Suggestion](t, raw)["suggestions"]; len(bySource) != 2 || bySource[0].ID != dull.ID {
+	if bySource := decode[suggestionPage](t, raw).Suggestions; len(bySource) != 2 || bySource[0].ID != dull.ID {
 		t.Fatalf("by source, newest first: %+v", bySource)
 	}
 }
@@ -369,7 +369,7 @@ func TestDeletingASourceKeepsItsSuggestions(t *testing.T) {
 		t.Fatalf("second delete = %d", status)
 	}
 	_, _, raw = do(t, server, "GET", "/suggestions", "")
-	if suggestions := decode[map[string][]Suggestion](t, raw)["suggestions"]; len(suggestions) != 1 || suggestions[0].SourceID != source.ID {
+	if suggestions := decode[suggestionPage](t, raw).Suggestions; len(suggestions) != 1 || suggestions[0].SourceID != source.ID {
 		t.Fatalf("suggestions after deleting their source: %+v", suggestions)
 	}
 }

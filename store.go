@@ -603,6 +603,38 @@ func (filter ArticleFilter) orderBy() (string, error) {
 	return "", fmt.Errorf("%w: order %q is not one of %v", ErrInvalidArticle, order, ArticleOrders)
 }
 
+// DefaultListLimit is the number of rows a list route returns when the caller
+// sends no limit, and MaximumListLimit the most it may ask for.
+const (
+	DefaultListLimit = 100
+	MaximumListLimit = 500
+)
+
+// pageLimit is the number of rows a list route returns: requested, or
+// DefaultListLimit when the caller sent none. A limit above MaximumListLimit
+// is an error that names the maximum, never a quiet cap: a caller that pages
+// until a short page would read the capped page as the last one and stop with
+// rows unread.
+func pageLimit(requested int) (int, error) {
+	switch {
+	case requested < 0:
+		return 0, fmt.Errorf("%w: limit must not be negative, got %d", ErrInvalidArticle, requested)
+	case requested == 0:
+		return DefaultListLimit, nil
+	case requested > MaximumListLimit:
+		return 0, fmt.Errorf("%w: limit must be at most %d, got %d", ErrInvalidArticle, MaximumListLimit, requested)
+	}
+	return requested, nil
+}
+
+// checkOffset refuses a negative offset, which SQLite would read as no offset.
+func checkOffset(offset int) error {
+	if offset < 0 {
+		return fmt.Errorf("%w: offset must not be negative, got %d", ErrInvalidArticle, offset)
+	}
+	return nil
+}
+
 // ListArticles lists summaries in the filter's order.
 func (s *Store) ListArticles(filter ArticleFilter) ([]ArticleSummary, error) {
 	if filter.Kind != "" && !IsArticleKind(filter.Kind) {
@@ -611,9 +643,12 @@ func (s *Store) ListArticles(filter ArticleFilter) ([]ArticleSummary, error) {
 	if err := s.checkSearchQuery(filter.Query); err != nil {
 		return nil, err
 	}
-	limit := filter.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	limit, err := pageLimit(filter.Limit)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkOffset(filter.Offset); err != nil {
+		return nil, err
 	}
 	columns := "a." + strings.ReplaceAll(summaryColumns, ", ", ", a.")
 	order, err := filter.orderBy()
